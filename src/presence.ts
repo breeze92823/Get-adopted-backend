@@ -1,7 +1,7 @@
-import { ANIMS, AVATAR_MAX_LEN, CLASS_MAX, DEST_MAX, EMOTE_PATTERN, HOLD_PATTERN, ID_PATTERN, POSE_BOUNDS, ZONES } from "./constants.js";
+import { ANIMS, AVATAR_MAX_LEN, DEST_MAX, EMOTE_PATTERN, ID_PATTERN, POSE_BOUNDS, ROUND_STAGES, ZONES } from "./constants.js";
 import type { PlayerState } from "./rooms/schema/WorldState.js";
 
-// Presence: what the other clients need to draw a player as a fellow passenger (client remote.js).
+// Presence: what the other clients need to draw a player as one of the kids (client remote.js).
 // Relayed through the roster as sent, only bounded here -- like the rest of the game it is
 // client-authoritative and purely cosmetic.
 
@@ -11,7 +11,7 @@ const isId = (v: unknown): v is string => typeof v === "string" && ID_PATTERN.te
 const oneOf = <T extends readonly string[]>(list: T, v: unknown): v is T[number] => typeof v === "string" && (list as readonly string[]).includes(v);
 
 // `pose` { x, y, z, yaw, speed, grounded, anim }: feet position (m), heading (rad), ground speed
-// (m/s), on the ground or not, and the pose overlay ("" | sit | tpose | ko). ~10 a second.
+// (m/s), on the ground or not, and the pose overlay ("" | sit | ko). ~10 a second.
 export function applyPose(p: PlayerState, msg: unknown): void {
   if (!msg || typeof msg !== "object") return;
   const m = msg as Record<string, unknown>;
@@ -25,26 +25,18 @@ export function applyPose(p: PlayerState, msg: unknown): void {
   if (oneOf(ANIMS, m.anim)) p.anim = m.anim;
 }
 
-// `trip` { zone, dest, line, hold, suitcase, hat, vip, pack, bag }: where the passenger is in their
-// trip and what they carry. zone airport | cabin | city (the cabin is shared by every flight, the city is per destination `dest`),
-// line (ignored: the server sets it, lines.ts), hold = the desk / lane / mat / scanner they use, suitcase
-// (SUITCASES id), hat (job id, "" = none), vip, pack (backpack worn), bag (suitcase in hand), cls (on board:
-// the ticket's class 0..3, -1 = not flying; others report them as stowaways forward of it), crew (on a
-// flight-attendant shift).
+// `trip` { zone, dest, stage, parent, hat }: where the kid is (zone home | world; in a family world `dest`
+// = that family's FAMILIES index, the others only draw kids in the same world), their round stage
+// (ROUND_STAGES), the family they visit as in parent mode (an id, "" = a kid) and `hat` = the worn
+// Sunday-best outfit code ("o-...", "" = none).
 export function applyTrip(p: PlayerState, msg: unknown): void {
   if (!msg || typeof msg !== "object") return;
   const m = msg as Record<string, unknown>;
   if (oneOf(ZONES, m.zone)) p.zone = m.zone;
   if (Number.isInteger(m.dest)) p.dest = clamp(m.dest as number, 0, DEST_MAX - 1);
-  // `line` is server-owned (joinLine / leaveLine, lines.ts): a trip's `line` is ignored.
-  if (m.hold === "" || (typeof m.hold === "string" && HOLD_PATTERN.test(m.hold))) p.hold = m.hold as string;
-  if (isId(m.suitcase)) p.suitcase = m.suitcase;
   if (m.hat === "" || isId(m.hat)) p.hat = m.hat as string;
-  if (typeof m.vip === "boolean") p.vip = m.vip;
-  if (typeof m.pack === "boolean") p.pack = m.pack;
-  if (typeof m.bag === "boolean") p.bag = m.bag;
-  if (Number.isInteger(m.cls) && (m.cls as number) >= -1 && (m.cls as number) <= CLASS_MAX) p.cls = m.cls as number;
-  if (typeof m.crew === "boolean") p.crew = m.crew;
+  if (oneOf(ROUND_STAGES, m.stage)) p.stage = m.stage;
+  if (m.parent === "" || isId(m.parent)) p.parent = m.parent as string;
 }
 
 // `emote` { id }: a Bloxity emote the passenger plays ("" = stopped).

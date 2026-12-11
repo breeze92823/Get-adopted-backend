@@ -10,7 +10,7 @@ import { BOARDS, STATS } from "./constants.js";
 
 export const apiUrl = () => (process.env.BLOXITY_API_URL || "https://api.bloxity.io").replace(/\/$/, "");
 // The game id is the client's GAME_SLUG (src/config.js), also the Legion game id.
-export const gameId = () => process.env.BLOXITY_GAME_ID || process.env.LEGION_GAME_ID || "dont-miss-your-flight";
+export const gameId = () => process.env.BLOXITY_GAME_ID || process.env.LEGION_GAME_ID || "get-adopted";
 const reportToken = () => process.env.BLOXITY_REPORT_TOKEN || "";
 
 const TIMEOUT_MS = 5000;
@@ -95,8 +95,8 @@ export const canReport = () => !!reportToken() && !!process.env.BLOXITY_GAME_ID;
 
 export interface PlayerNumbers {
   userId: string; // verified Bloxity id
-  flights: number;
-  destinations: number;
+  adoptions: number; // times adopted
+  families: number; // families collected
   coins: number;
   playtime: number; // s
 }
@@ -106,8 +106,8 @@ let boardsDeclared = false;
 export async function reportScores(rows: PlayerNumbers[]): Promise<void> {
   if (!canReport() || !rows.length) return;
   const scores = rows.flatMap((r) => [
-    { board: "flights", userId: reportUserId(r.userId), score: r.flights },
-    { board: "destinations", userId: reportUserId(r.userId), score: r.destinations },
+    { board: "adoptions", userId: reportUserId(r.userId), score: r.adoptions },
+    { board: "families", userId: reportUserId(r.userId), score: r.families },
     { board: "coins", userId: reportUserId(r.userId), score: r.coins },
   ]);
   try {
@@ -132,8 +132,8 @@ export async function reportStats(rows: PlayerNumbers[]): Promise<void> {
   const players = rows.slice(0, 200).map((r) => ({
     userId: reportUserId(r.userId),
     values: {
-      flights_taken: cap("flights_taken", r.flights),
-      destinations: cap("destinations", r.destinations),
+      times_adopted: cap("times_adopted", r.adoptions),
+      families_collected: cap("families_collected", r.families),
       coins: cap("coins", r.coins),
       time_played: cap("time_played", r.playtime),
     },

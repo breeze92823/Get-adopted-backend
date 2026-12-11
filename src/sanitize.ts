@@ -1,4 +1,4 @@
-import { COINS_MAX, DEST_MAX, FLIGHTS_MAX, ID_PATTERN, OWNED_MAX, TIMED_KINDS_MAX, TIMED_MAX_MS } from "./constants.js";
+import { COINS_MAX, COUNT_MAX, FAMILIES_MAX, ID_PATTERN, MANNERS_QUESTIONS, OUTFIT_PATTERN, OWNED_MAX, TIMED_KINDS_MAX, TIMED_MAX_MS } from "./constants.js";
 import type { PlayerDoc } from "./db.js";
 
 export function finite(v: unknown): v is number {
@@ -40,17 +40,18 @@ export function sanitizeProgress(raw: unknown): Partial<PlayerDoc> | null {
   if (!isObject(raw)) return null;
   const out: Partial<PlayerDoc> = {};
   if (finite(raw.coins)) out.coins = clampInt(raw.coins, COINS_MAX);
-  if (raw.suitcases !== undefined) out.suitcases = sanitizeIds(raw.suitcases);
-  if (isId(raw.suitcase) && (!out.suitcases || out.suitcases.includes(raw.suitcase))) out.suitcase = raw.suitcase;
-  if (raw.hats !== undefined) out.hats = sanitizeIds(raw.hats);
-  // The worn hat may be owned or a running timed reward (a free shift), so only its shape is checked.
-  if (raw.hat === "") out.hat = "";
-  else if (isId(raw.hat)) out.hat = raw.hat;
-  if (raw.passes !== undefined) out.passes = sanitizeIds(raw.passes);
-  if (raw.visited !== undefined) out.visited = sanitizeIds(raw.visited, DEST_MAX);
-  if (finite(raw.dest)) out.dest = clampInt(raw.dest, DEST_MAX - 1);
-  if (finite(raw.flights)) out.flights = clampInt(raw.flights, FLIGHTS_MAX);
   if (raw.timed !== undefined) out.timed = sanitizeTimed(raw.timed);
+  // The family collection, golden pancakes found, times adopted.
+  if (raw.families !== undefined) out.families = sanitizeIds(raw.families, FAMILIES_MAX);
+  if (finite(raw.goldens)) out.goldens = clampInt(raw.goldens, COUNT_MAX);
+  if (finite(raw.adoptions)) out.adoptions = clampInt(raw.adoptions, COUNT_MAX);
+  if (raw.worlds !== undefined) out.worlds = sanitizeIds(raw.worlds, FAMILIES_MAX);
+  if (raw.moments !== undefined) out.moments = sanitizeIds(raw.moments, FAMILIES_MAX * 4);
+  if (raw.outfit === "" || (typeof raw.outfit === "string" && OUTFIT_PATTERN.test(raw.outfit))) out.outfit = raw.outfit as string;
+  if (raw.wardrobe !== undefined) out.wardrobe = sanitizeIds(raw.wardrobe);
+  if (finite(raw.mannersBest)) out.mannersBest = clampInt(raw.mannersBest, MANNERS_QUESTIONS);
+  if (raw.milestones !== undefined) out.milestones = sanitizeIds(raw.milestones, 16);
+  if (finite(raw.parented)) out.parented = clampInt(raw.parented, COUNT_MAX);
   return out;
 }
 

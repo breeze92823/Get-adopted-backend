@@ -35,7 +35,7 @@ describe("Bloxity leaderboards + stats", () => {
   beforeEach(async () => {
     await colyseus.cleanup();
     api = await fakeBloxity();
-    Object.assign(process.env, { BLOXITY_API_URL: api.url, BLOXITY_GAME_ID: "dont-miss-your-flight", BLOXITY_REPORT_TOKEN: "report-token" });
+    Object.assign(process.env, { BLOXITY_API_URL: api.url, BLOXITY_GAME_ID: "get-adopted", BLOXITY_REPORT_TOKEN: "report-token" });
     __setVerifierForTest(async (t) => (t.startsWith("tok-") ? { id: t.slice(4), username: t.slice(4), pfp: "" } : null));
   });
   afterEach(() => {
@@ -44,35 +44,35 @@ describe("Bloxity leaderboards + stats", () => {
     __setVerifierForTest(null);
   });
 
-  it("reports a signed-in player's flights, destinations and coins, then only changes", async () => {
+  it("reports a signed-in player's adoptions, families and coins, then only changes", async () => {
     const room = await colyseus.createRoom<WorldState>("world", {});
     const c = await colyseus.connectTo(room, { token: "tok-acc1" });
     const guest = await colyseus.connectTo(room, { username: "Guest" });
     for (const x of [c, guest]) for (const t of ["noProgress", "daily"]) x.onMessage(t, () => {});
     await sleep(100);
-    c.send("saveProgress", { coins: 500, flights: 3, visited: ["CDG", "LHR"] });
-    guest.send("saveProgress", { coins: 999, flights: 9 });
+    c.send("saveProgress", { coins: 500, adoptions: 3, families: ["pirates", "aliens"] });
+    guest.send("saveProgress", { coins: 999, adoptions: 9 });
     await sleep(100);
     await (room as any).report();
 
-    const boards = api.calls.filter((r) => r.url === "/v1/leaderboards/hosted/dont-miss-your-flight/report");
-    const stats = api.calls.filter((r) => r.url === "/v1/games/dont-miss-your-flight/stats");
+    const boards = api.calls.filter((r) => r.url === "/v1/leaderboards/hosted/get-adopted/report");
+    const stats = api.calls.filter((r) => r.url === "/v1/games/get-adopted/stats");
     assert.strictEqual(boards.length, 1);
     assert.strictEqual(boards[0].auth, "Bearer report-token");
     assert.deepStrictEqual(boards[0].body.boards.map((b: any) => b.id), BOARDS.map((b) => b.id), "boards declared on the first report");
     assert.deepStrictEqual(boards[0].body.scores, [
-      { board: "flights", userId: "legion_acc1", score: 3 },
-      { board: "destinations", userId: "legion_acc1", score: 2 },
+      { board: "adoptions", userId: "legion_acc1", score: 3 },
+      { board: "families", userId: "legion_acc1", score: 2 },
       { board: "coins", userId: "legion_acc1", score: 500 },
     ], "guests are never reported");
     assert.strictEqual(stats.length, 1);
     assert.deepStrictEqual(stats[0].body.players.map((p: any) => p.userId), ["legion_acc1"]);
-    assert.deepStrictEqual({ ...stats[0].body.players[0].values, time_played: 0 }, { flights_taken: 3, destinations: 2, coins: 500, time_played: 0 });
-    assert.deepStrictEqual(stats[0].body.definitions.map((d: any) => d.key), ["flights_taken", "destinations", "coins", "time_played"]);
+    assert.deepStrictEqual({ ...stats[0].body.players[0].values, time_played: 0 }, { times_adopted: 3, families_collected: 2, coins: 500, time_played: 0 });
+    assert.deepStrictEqual(stats[0].body.definitions.map((d: any) => d.key), ["times_adopted", "families_collected", "coins", "time_played"]);
 
-    // Nothing changed: no leaderboard call (stats still refresh). Flights never go down.
+    // Nothing changed: no leaderboard call (stats still refresh). Times adopted never goes down.
     api.calls.length = 0;
-    c.send("saveProgress", { coins: 500, flights: 1, visited: ["CDG", "LHR"] });
+    c.send("saveProgress", { coins: 500, adoptions: 1, families: ["pirates", "aliens"] });
     await sleep(100);
     await (room as any).report();
     assert.strictEqual(api.calls.filter((r) => r.url.includes("/leaderboards/")).length, 0);
@@ -83,12 +83,12 @@ describe("Bloxity leaderboards + stats", () => {
     const c = await colyseus.connectTo(room, { token: "tok-acc2" });
     for (const t of ["noProgress", "daily"]) c.onMessage(t, () => {});
     await sleep(100);
-    c.send("saveProgress", { coins: 40, flights: 1, visited: ["JFK"] });
+    c.send("saveProgress", { coins: 40, adoptions: 1, families: ["chefs"] });
     await sleep(100);
     await c.leave(true);
     await sleep(200);
     const boards = api.calls.filter((r) => r.url.includes("/leaderboards/"));
     assert.strictEqual(boards.length, 1, "reported on leave, not 30 s later");
-    assert.deepStrictEqual(boards[0].body.scores.find((s: any) => s.board === "flights"), { board: "flights", userId: "legion_acc2", score: 1 });
+    assert.deepStrictEqual(boards[0].body.scores.find((s: any) => s.board === "adoptions"), { board: "adoptions", userId: "legion_acc2", score: 1 });
   });
 });

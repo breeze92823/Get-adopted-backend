@@ -11,8 +11,8 @@ env:
   REGISTRY: ghcr.io
   # Repo variable, set under Settings -> Secrets and variables -> Actions -> Variables.
   # Must match the lowercase game ID created on the Bloxity "My Games" dashboard
-  # (the client's GAME_SLUG in src/config.js: dont-miss-your-flight).
-  GAME_ID: ${{ vars.LEGION_GAME_ID || secrets.LEGION_GAME_ID || 'dont-miss-your-flight' }}
+  # (the client's GAME_SLUG in src/config.js: get-adopted).
+  GAME_ID: ${{ vars.LEGION_GAME_ID || secrets.LEGION_GAME_ID || 'get-adopted' }}
 
 jobs:
   test:

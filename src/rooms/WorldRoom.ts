@@ -2,10 +2,9 @@ import { Room, Client, CloseCode } from "colyseus";
 import { WorldState, PlayerState } from "./schema/WorldState.js";
 import {
   AWAY_AFTER_MS, AWAY_CHECK_MS, AD_REWARD_COINS, AD_REWARD_COOLDOWN_MS, DEV_ID_PREFIX, GUEST_ID_PREFIX, ID_PATTERN, IDLE_AFTER_MS, NAME_MAX, PFP_MAX_LEN,
-  PLAY_SECONDS_MAX, RECONNECT_SECONDS, REPORT_EVERY_MS, ROOM_MAX_CLIENTS, TOKEN_MAX_LEN, TROLL_COOLDOWN_MS, TROLL_TEXT_MAX,
-  CABIN_COOLDOWN_MS, CABIN_KINDS, REPORT_COOLDOWN_MS,
+  PLAY_SECONDS_MAX, RECONNECT_SECONDS, REPORT_EVERY_MS, ROOM_MAX_CLIENTS, TOKEN_MAX_LEN, ADOPTABLE_STAGE, OFFER_COOLDOWN_MS, OFFER_TTL_MS,
 } from "../constants.js";
-import { Lines } from "../lines.js";
+import { Adoption } from "../adoption.js";
 import { getPlayers, type PlayerDoc } from "../db.js";
 import { progressView, sanitizeProgress } from "../sanitize.js";
 import { claimDaily, dailyFields, dailyView, readDaily, rollDaily, type DailyState } from "../daily.js";
@@ -30,8 +29,8 @@ interface IdentityMsg {
 
 // What one signed-in session last reported, for the Bloxity leaderboards / stats (bloxity.ts).
 interface Numbers {
-  flights: number;
-  destinations: number;
+  adoptions: number;
+  families: number;
   coins: number;
   playtime: number; // s saved before this session
   since: number; // epoch ms this session's play clock started
@@ -40,8 +39,9 @@ interface Numbers {
 
 /**
  * Room every client joins via `joinOrCreate("world", { token, username, pfp, pose, trip, avatar })`.
- * Everyone in the room is a passenger the others see (roster = WorldState.players, presence.ts);
- * the airport staff are each client's own bots. Loads and saves each signed-in player's progress
+ * Everyone in the room is a kid the others see (roster = WorldState.players, presence.ts); the
+ * Home's staff and the families are each client's own NPCs. A round's luck and the name calls are
+ * decided here (adoption.ts), and so are parent-mode adoptions. Loads and saves each signed-in player's progress
  * (MongoDB, db.ts) under the Bloxity id the token verifies to (bloxity.ts) -- never an id the client
  * picked. The game is client-authoritative: saves are only bounded (sanitize.ts). Full rooms spill
  * into a fresh one (maxClients).
@@ -59,18 +59,27 @@ export class WorldRoom extends Room<{ state: WorldState }> {
   // sessionIds whose current identity's save has been read: only these may write.
   private loaded = new Set<string>();
   private dailies = new Map<string, DailyState>();
-  private trollAt = new Map<string, number>();
-  private cabinAt = new Map<string, number>();
-  // "from>to" -> epoch ms of the last report (one report per pair per REPORT_COOLDOWN_MS)
-  private reportAt = new Map<string, number>();
   private adAt = new Map<string, number>();
   private numbers = new Map<string, Numbers>();
   // sessionId -> epoch ms of the last `alive` beat (only clients that send beats are timed out).
   private beats = new Map<string, number>();
   // sessionId -> epoch ms of the last `active` (player input); only clients that sent one go idle.
   private lastInput = new Map<string, number>();
-  // The shared lines and the spots at their ends (lines.ts).
-  lines = new Lines(this.state.players);
+  // Get Adopted: golden pancakes, the name calls and the family rolls (adoption.ts).
+  adoption = new Adoption(
+    (type, msg) => this.broadcast(type, msg),
+    (sid) => this.state.players.get(sid)?.username || "Someone",
+  );
+  private homeAt = new Map<string, number>();
+  // Parent mode: kid sessionId -> the offer waiting for their answer; parent sessionId -> last offer time.
+  private offers = new Map<string, { from: string; family: string; at: number }>();
+  private offerAt = new Map<string, number>();
+  private homeOk(sid: string): boolean {
+    const now = Date.now();
+    if (now - (this.homeAt.get(sid) ?? 0) < 300) return false;
+    this.homeAt.set(sid, now);
+    return true;
+  }
 
   messages = {
     // Debounced push of the client's whole progress. Upserts, so a first save creates the document.
@@ -83,14 +92,14 @@ export class WorldRoom extends Room<{ state: WorldState }> {
       this.track(client.sessionId, patch);
       const players = getPlayers();
       if (!players) return; // Mongo unset/unreachable -- degrade silently
-      // Flights taken only ever go up ($max), so a stale or replayed save can't lower them.
-      const { flights, ...rest } = patch;
+      // Times adopted only ever goes up ($max), so a stale or replayed save can't lower it.
+      const { adoptions, ...rest } = patch;
       try {
         await players.updateOne(
           { _id: userId },
           {
             $set: { ...rest, username: p.username || "Player", updatedAt: new Date() },
-            ...(flights !== undefined && { $max: { flights } }),
+            ...(adoptions !== undefined && { $max: { adoptions } }),
             $setOnInsert: { version: 1 },
           },
           { upsert: true },
@@ -144,44 +153,52 @@ export class WorldRoom extends Room<{ state: WorldState }> {
         }
       }
     },
-    // A troll the sender bought (or a job's broadcast), relayed to everyone ELSE in the room as
-    // `trolled` { id, from, text }. Bounded: a slug id, short text, one per TROLL_COOLDOWN_MS.
-    troll: (client: Client, msg: { id?: unknown; text?: unknown }) => {
-      const p = this.state.players.get(client.sessionId);
-      const id = msg?.id;
-      if (!p || typeof id !== "string" || !ID_PATTERN.test(id)) return;
-      const now = Date.now();
-      if (now - (this.trollAt.get(client.sessionId) ?? 0) < TROLL_COOLDOWN_MS) return;
-      this.trollAt.set(client.sessionId, now);
-      const text = typeof msg?.text === "string" ? msg.text.replace(/[\u0000-\u001f]/g, " ").trim().slice(0, TROLL_TEXT_MAX) : "";
-      this.broadcast("trolled", { id, from: p.username || "Someone", text }, { except: client });
+    // Get Adopted (adoption.ts): a round's server-decided moments.
+    newDay: (client: Client) => {
+      if (this.homeOk(client.sessionId)) this.adoption.newDay(client.sessionId);
     },
-    // On board, passenger to passenger: `cabin` { to, kind, item } is passed to that one session as
-    // `cabin` { from, name, kind, item }. kind: report (a stowaway: the target's own client checks it and
-    // has the crew escort them), reportOk (the target confirms: the reporter gets their reward), serve (a
-    // flight attendant on shift hands them a snack `item`), tip (thanks for it). Both must be in the cabin;
-    // only crew serve, crew are never reported; rate-limited per sender and per report pair.
-    cabin: (client: Client, msg: { to?: unknown; kind?: unknown; item?: unknown }) => {
+    breakfast: (client: Client) => {
+      if (this.homeOk(client.sessionId)) this.adoption.breakfast(client);
+    },
+    playroom: (client: Client) => {
+      if (this.homeOk(client.sessionId)) this.adoption.playroom(client.sessionId, this.adoption.waitingCount());
+    },
+    manners: (client: Client, msg: { score?: unknown }) => {
+      if (this.homeOk(client.sessionId)) this.adoption.manners(client.sessionId, msg?.score);
+    },
+    clue: (client: Client, msg: { id?: unknown }) => {
+      if (this.homeOk(client.sessionId)) this.adoption.clue(client.sessionId, msg?.id);
+    },
+    // A parent (presence `parent` = a family id) offers to adopt kid `to`, who must be waiting in the
+    // playroom. The kid gets `adoptOffer` { from, name, family }; one offer per kid at a time.
+    adoptRequest: (client: Client, msg: { to?: unknown }) => {
       const from = this.state.players.get(client.sessionId);
       const to = typeof msg?.to === "string" ? msg.to : "";
-      const target = to && to !== client.sessionId ? this.state.players.get(to) : undefined;
-      const kind = msg?.kind;
-      if (!from || !target || typeof kind !== "string" || !(CABIN_KINDS as readonly string[]).includes(kind)) return;
-      if (from.zone !== "cabin" || target.zone !== "cabin") return;
-      if (kind === "serve" && !from.crew) return;
-      if (kind === "report" && target.crew) return;
-      const item = msg?.item === undefined || msg.item === "" ? "" : typeof msg.item === "string" && ID_PATTERN.test(msg.item) ? msg.item : null;
-      if (item === null) return;
+      const kid = to && to !== client.sessionId ? this.state.players.get(to) : undefined;
+      const answer = (ok: boolean, reason: string) => client.send("adoptResult", { ok, to, reason });
+      if (!from || !from.parent) return answer(false, "notParent");
+      if (!kid || kid.away || kid.parent || kid.stage !== ADOPTABLE_STAGE || !this.adoption.isWaiting(to)) return answer(false, "notWaiting");
       const now = Date.now();
-      if (now - (this.cabinAt.get(client.sessionId) ?? 0) < CABIN_COOLDOWN_MS) return;
-      if (kind === "report") {
-        const pair = `${client.sessionId}>${to}`;
-        if (now - (this.reportAt.get(pair) ?? 0) < REPORT_COOLDOWN_MS) return;
-        this.reportAt.set(pair, now);
-      }
-      this.cabinAt.set(client.sessionId, now);
-      const dest = this.clients.find((c) => c.sessionId === to);
-      dest?.send("cabin", { from: client.sessionId, name: from.username || "Someone", kind, item });
+      if (now - (this.offerAt.get(client.sessionId) ?? 0) < OFFER_COOLDOWN_MS) return answer(false, "cooldown");
+      const pending = this.offers.get(to);
+      if (pending && now - pending.at < OFFER_TTL_MS) return answer(false, "busy");
+      this.offerAt.set(client.sessionId, now);
+      this.offers.set(to, { from: client.sessionId, family: from.parent, at: now });
+      this.clients.find((c) => c.sessionId === to)?.send("adoptOffer", { from: client.sessionId, name: from.username || "Someone", family: from.parent });
+      answer(true, "asked");
+    },
+    // The kid's answer: { from, yes }. Yes = called to the stage with the parent's family.
+    adoptReply: (client: Client, msg: { from?: unknown; yes?: unknown }) => {
+      const offer = this.offers.get(client.sessionId);
+      if (!offer || offer.from !== msg?.from) return;
+      this.offers.delete(client.sessionId);
+      const parent = this.clients.find((c) => c.sessionId === offer.from);
+      const fresh = Date.now() - offer.at < OFFER_TTL_MS;
+      const yes = msg?.yes === true && fresh && this.adoption.adoptBy(client.sessionId, offer.family, offer.from);
+      parent?.send("adoptResult", { ok: yes, to: client.sessionId, reason: yes ? "yes" : "no" });
+    },
+    onStage: (client: Client) => {
+      if (this.homeOk(client.sessionId)) this.adoption.onStage(client.sessionId);
     },
     // Heartbeat from the client's game loop: it is running (clears `away`).
     alive: (client: Client) => {
@@ -205,17 +222,6 @@ export class WorldRoom extends Room<{ state: WorldState }> {
       this.lastInput.set(client.sessionId, Date.now());
       if (p.idle) p.idle = false;
     },
-    // Lines (lines.ts): { kind } joins at the back / moves to the front; leaveLine steps out.
-    joinLine: (client: Client, msg: { kind?: unknown }) => this.lines.join(client.sessionId, msg?.kind),
-    leaveLine: (client: Client) => this.lines.leave(client.sessionId),
-    skipLine: (client: Client, msg: { kind?: unknown }) => this.lines.skip(client.sessionId, msg?.kind),
-    // { kind, keys }: is it this passenger's turn, and which offered spot? Answers `called` { kind, key } ("" = not yet).
-    callMe: (client: Client, msg: { kind?: unknown; keys?: unknown }) => {
-      const key = this.lines.call(client.sessionId, msg?.kind, msg?.keys);
-      client.send("called", { kind: typeof msg?.kind === "string" ? msg.kind : "", key });
-    },
-    // { keys }: a free spot outside a line (search mats). Answers `spot` { key } ("" = none free).
-    claimSpot: (client: Client, msg: { keys?: unknown }) => client.send("spot", { key: this.lines.claim(client.sessionId, msg?.keys) }),
     // Presence (presence.ts): what the others draw.
     pose: (client: Client, msg: unknown) => {
       const p = this.state.players.get(client.sessionId);
@@ -245,6 +251,7 @@ export class WorldRoom extends Room<{ state: WorldState }> {
   onCreate() {
     this.clock.setInterval((): void => void this.report(), REPORT_EVERY_MS);
     this.clock.setInterval((): void => this.checkAway(), AWAY_CHECK_MS);
+    this.clock.setInterval((): void => this.adoption.tick((sid) => !!this.state.players.get(sid) && !this.state.players.get(sid)!.away), 1000);
   }
 
   // No beat for AWAY_AFTER_MS: their game stopped (hidden tab, frozen). Marked away for the others.
@@ -254,7 +261,7 @@ export class WorldRoom extends Room<{ state: WorldState }> {
       const p = this.state.players.get(sid);
       if (p && !p.away && now - at > AWAY_AFTER_MS) p.away = true;
     }
-    // No input for IDLE_AFTER_MS: idle (passed over in lines, their spot counts as free).
+    // No input for IDLE_AFTER_MS: idle (shown as idle to the others).
     for (const [sid, at] of this.lastInput) {
       const p = this.state.players.get(sid);
       if (p && !p.idle && now - at > IDLE_AFTER_MS) p.idle = true;
@@ -322,20 +329,20 @@ export class WorldRoom extends Room<{ state: WorldState }> {
   }
 
   private forgetSession(sessionId: string) {
+    this.adoption.forget(sessionId);
+    this.offers.delete(sessionId);
+    this.offerAt.delete(sessionId);
+    this.homeAt.delete(sessionId);
     this.state.players.delete(sessionId);
     this.userIds.delete(sessionId);
     this.identified.delete(sessionId);
     this.idGen.delete(sessionId);
     this.loaded.delete(sessionId);
     this.dailies.delete(sessionId);
-    this.trollAt.delete(sessionId);
-    this.cabinAt.delete(sessionId);
-    for (const k of this.reportAt.keys()) if (k.startsWith(`${sessionId}>`) || k.endsWith(`>${sessionId}`)) this.reportAt.delete(k);
     this.adAt.delete(sessionId);
     this.numbers.delete(sessionId);
     this.beats.delete(sessionId);
     this.lastInput.delete(sessionId);
-    this.lines.forget(sessionId);
   }
 
   // Stores a session's Daily Reward state. True when stored, or when there is nowhere to store it.
@@ -425,7 +432,7 @@ export class WorldRoom extends Room<{ state: WorldState }> {
     if (!doc) client.send("noProgress", { serverTime: now, you });
     else client.send("progress", { ...progressView(doc), serverTime: now, you });
     if (userId) {
-      this.numbers.set(client.sessionId, { flights: 0, destinations: 0, coins: 0, playtime: Math.min(PLAY_SECONDS_MAX, doc?.playtime ?? 0), since: now, sent: "" });
+      this.numbers.set(client.sessionId, { adoptions: 0, families: 0, coins: 0, playtime: Math.min(PLAY_SECONDS_MAX, doc?.playtime ?? 0), since: now, sent: "" });
       if (doc) this.track(client.sessionId, doc);
     }
 
@@ -439,8 +446,8 @@ export class WorldRoom extends Room<{ state: WorldState }> {
   private track(sessionId: string, save: Partial<PlayerDoc>) {
     const n = this.numbers.get(sessionId);
     if (!n) return;
-    if (save.flights !== undefined) n.flights = Math.max(n.flights, save.flights);
-    if (save.visited !== undefined) n.destinations = save.visited.length;
+    if (save.adoptions !== undefined) n.adoptions = Math.max(n.adoptions, save.adoptions);
+    if (save.families !== undefined) n.families = save.families.length;
     if (save.coins !== undefined) n.coins = save.coins;
   }
   private playtime(n: Numbers) {
@@ -455,9 +462,9 @@ export class WorldRoom extends Room<{ state: WorldState }> {
       if (only && !only.includes(sid)) continue;
       const userId = this.userIds.get(sid);
       if (!userId || userId.startsWith(DEV_ID_PREFIX)) continue;
-      const row = { userId, flights: n.flights, destinations: n.destinations, coins: n.coins, playtime: this.playtime(n) };
+      const row = { userId, adoptions: n.adoptions, families: n.families, coins: n.coins, playtime: this.playtime(n) };
       rows.push(row);
-      const key = `${row.flights}|${row.destinations}|${row.coins}`;
+      const key = `${row.adoptions}|${row.families}|${row.coins}`;
       if (key !== n.sent) {
         n.sent = key;
         changed.push(row);

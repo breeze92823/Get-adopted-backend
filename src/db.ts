@@ -9,15 +9,17 @@ export interface PlayerDoc {
   _id: string; // Bloxity user id, verified with Bloxity (identity.ts). Guests are never saved.
   username?: string; // display name as of the last save
   coins?: number;
-  suitcases?: string[]; // owned suitcase ids (client SUITCASES)
-  suitcase?: string; // the one in hand (an owned one)
-  hats?: string[]; // job hats owned for good (security / pilot)
-  hat?: string; // the worn hat, "" = none (may be a timed free shift)
-  passes?: string[]; // SHOP.passes ids owned for good
-  visited?: string[]; // DESTINATIONS codes visited
-  dest?: number; // the booked flight (DESTINATIONS index)
-  flights?: number; // flights taken (landed at a destination), only ever goes up
   timed?: Record<string, number>; // timed rewards { id: epoch ms it ends }
+  families?: string[]; // families collected (client FAMILIES ids)
+  goldens?: number; // golden pancakes found
+  adoptions?: number; // times adopted, only ever goes up
+  worlds?: string[]; // family worlds visited (family ids)
+  moments?: string[]; // family moments had, '<family>-<moment>'
+  outfit?: string; // the worn Sunday-best outfit code
+  wardrobe?: string[]; // bought wardrobe items, '<slot>-<id>'
+  mannersBest?: number; // best Manners Test score
+  milestones?: string[]; // claimed collection milestones (client MILESTONES ids)
+  parented?: number; // kids adopted as a parent
   playtime?: number; // s connected, counted by the server
   lastSeen?: number; // epoch ms of the last activity
   // Daily Reward (daily.ts): written by the server only, never by saveProgress.

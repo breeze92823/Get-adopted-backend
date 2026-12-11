@@ -1,6 +1,6 @@
 import { schema, t, type SchemaType } from "@colyseus/schema";
 
-// The live roster: every passenger in the room, as the other clients draw them (client remote.js).
+// The live roster: every kid in the room, as the other clients draw them (client remote.js).
 // Durable progress lives in Mongo (src/db.ts). To sync something new about a player, add a field
 // here and accept it in a WorldRoom message (presence.ts bounds it).
 export const PlayerState = schema(
@@ -16,26 +16,19 @@ export const PlayerState = schema(
     yaw: t.float32().default(0), // facing, rad
     speed: t.float32().default(0), // ground speed, m/s (walk cycle)
     grounded: t.boolean().default(true),
-    anim: t.string().default(""), // pose overlay: "" | sit | tpose | ko
+    anim: t.string().default(""), // pose overlay: "" | sit | ko
     // `trip`
-    zone: t.string().default("airport"), // airport | cabin | city
-    dest: t.uint8().default(0), // DESTINATIONS index (the city is per destination; the cabin is shared)
-    // set by the server (lines.ts): the shared line they wait in ("" | checkin | security | boarding)
-    // and their ticket in it (lower = sooner; 0 = not in a line)
-    line: t.string().default(""),
-    ticket: t.float64().default(0),
-    hold: t.string().default(""), // "desk:N" | "lane:N" | "mat:N" | "scan" | ""
-    suitcase: t.string().default("purple"), // SUITCASES id
-    hat: t.string().default(""), // job hat ("" = none)
-    vip: t.boolean().default(false),
-    pack: t.boolean().default(true), // backpack worn
-    bag: t.boolean().default(true), // suitcase in hand
-    cls: t.int8().default(-1), // on board: their ticket's class (0 First .. 3 Economy), -1 = not flying
-    crew: t.boolean().default(false), // on a flight-attendant shift (serves others, escorts stowaways)
+    zone: t.string().default("home"), // home | world (a family's world)
+    dest: t.uint8().default(0), // in a family world: that family's FAMILIES index (drawn only to kids in the same world)
+    hat: t.string().default(""), // the worn Sunday-best outfit code ("o-...", client home/outfit.js), "" = none
+    // Get Adopted: where this kid is in their round (ROUND_STAGES; "parent" = visiting as a grown-up) and,
+    // as a parent, which family they visit as ("" = a kid). Parents may adopt kids waiting in the playroom.
+    stage: t.string().default(""),
+    parent: t.string().default(""),
     // set by the server: their game stopped (no `alive` beat for AWAY_AFTER_MS, an `away` message, or a
-    // dropped connection waiting to reconnect). The others drop them from their lines + held spots.
+    // dropped connection waiting to reconnect). Shown as away to the others; a parent can't adopt them.
     away: t.boolean().default(false),
-    // set by the server: no player input for IDLE_AFTER_MS. Passed over in lines; their held spot counts as free.
+    // set by the server: no player input for IDLE_AFTER_MS.
     idle: t.boolean().default(false),
     // `emote` / `setAvatar`
     emote: t.string().default(""), // Bloxity emote id playing ("" = none)

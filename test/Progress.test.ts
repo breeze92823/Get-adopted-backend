@@ -14,7 +14,7 @@ describe("progress", () => {
   afterEach(() => __setPlayersForTest(null));
 
   it("sends a saved player their progress and saves what they send back", async () => {
-    const fake = fakePlayers([{ _id: "u1", coins: 5000, suitcases: ["purple", "gold"], suitcase: "gold", flights: 9, version: 1, updatedAt: new Date() }]);
+    const fake = fakePlayers([{ _id: "u1", coins: 5000, families: ["pirates", "aliens"], outfit: "o-bb0cg2", adoptions: 9, version: 1, updatedAt: new Date() }]);
     __setPlayersForTest(fake);
     const room = await colyseus.createRoom<WorldState>("world", {});
     const c = await colyseus.connectTo(room, { userId: "u1", username: "Ann" });
@@ -23,16 +23,16 @@ describe("progress", () => {
     fake.release();
     await sleep(150);
     assert.strictEqual(got?.coins, 5000);
-    assert.deepStrictEqual(got?.suitcases, ["purple", "gold"]);
-    assert.strictEqual(got?.suitcase, "gold");
+    assert.deepStrictEqual(got?.families, ["pirates", "aliens"]);
+    assert.strictEqual(got?.outfit, "o-bb0cg2");
 
-    c.send("saveProgress", { coins: 7000, flights: 4, passes: ["vip"], hat: "pilot", hack: 1 });
+    c.send("saveProgress", { coins: 7000, adoptions: 4, wardrobe: ["hat-t"], outfit: "o-tbrcg5", hack: 1 });
     await sleep(150);
     const doc = fake.docs.get("u1")! as any;
     assert.strictEqual(doc.coins, 7000);
-    assert.deepStrictEqual(doc.passes, ["vip"]);
-    assert.strictEqual(doc.hat, "pilot");
-    assert.strictEqual(doc.flights, 9, "flights taken never go down");
+    assert.deepStrictEqual(doc.wardrobe, ["hat-t"]);
+    assert.strictEqual(doc.outfit, "o-tbrcg5");
+    assert.strictEqual(doc.adoptions, 9, "times adopted never goes down");
     assert.strictEqual(doc.username, "Ann");
     assert.ok(!("hack" in doc));
   });
